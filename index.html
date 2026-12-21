@@ -40,7 +40,7 @@ canvas{display:block;position:fixed;top:0;left:0}
 <div id="hideov"></div><div id="red"></div>
 <canvas id="jsc"></canvas>
 <div class="scr" id="title"><h1>DON'T LOOK BACK</h1>
-<p class="warn">WARNING: contains loud sounds, jump scares and flashing red/white lights.</p>
+<p class="warn">WARNING: contains VERY LOUD screams and roars, jump scares and flashing red/white lights. Turn your volume down a little first.</p>
 <p>Find the golden keys, then reach the green light. Something is hunting you.</p>
 <p>Left: joystick. Drag anywhere else to look. Hide in lockers. Sprinting, jumping and your flashlight attract it. Crouch to sneak.</p>
 <p>Keyboard: WASD, Shift = sprint, C = crouch, Space = jump, F = light, E = hide, drag mouse to look.</p>
@@ -51,7 +51,7 @@ canvas{display:block;position:fixed;top:0;left:0}
 const $=id=>document.getElementById(id);
 const CELL=4,WH=3,WT=0.4,MAXL=15,R=0.35;
 let level=1,state='title',N=5,hW,vW,rects=[],keysArr=[],lockers=[],monsters=[],exitObj=null,keysGot=0,keysNeed=1,levelGroup=null,time=0;
-const P={x:2,z:2,yaw:0,pitch:0,stam:1,batt:1,light:true,sprint:false,sprinting:false,exh:false,hide:false,hl:null,bob:0,crouch:false,eye:1.6,jy:0,vy:0,onGround:true,jumpReq:false,blackout:0};
+const P={x:2,z:2,yaw:0,pitch:0,stam:1,batt:1,light:true,sprint:false,sprinting:false,exh:false,hide:false,hl:null,bob:0,crouch:false,eye:1.6,jy:0,vy:0,onGround:true,jumpReq:false,blackout:0,stepT:0};
 const rnd=n=>Math.floor(Math.random()*n);
 
 const scene=new THREE.Scene();
@@ -203,14 +203,20 @@ function build(){
 
  const s=cc(0,0);P.x=s[0];P.z=s[1];
  P.yaw=hW[1][0]?-Math.PI/2:Math.PI;P.pitch=0;
- P.stam=1;P.batt=1;P.hide=false;P.hl=null;P.exh=false;P.crouch=false;P.eye=1.6;P.jy=0;P.vy=0;P.onGround=true;P.blackout=0;
+ P.stam=1;P.batt=1;P.hide=false;P.hl=null;P.exh=false;P.crouch=false;P.eye=1.6;P.jy=0;P.vy=0;P.onGround=true;P.blackout=0;P.stepT=0;
  $('bCrouch').classList.remove('on');
  $('hideov').style.display='none';
  showMsg('Level '+level+' - find '+keysNeed+(keysNeed>1?' keys':' key'),3000);}
 
-let AC=null,master=null;
+/* ---------- AUDIO ---------- */
+let AC=null,master=null,distC={};
+function distCurve(a){if(distC[a])return distC[a];const n=512,c=new Float32Array(n);
+ for(let i=0;i<n;i++){const x=i*2/n-1;c[i]=(1+a)*x/(1+a*Math.abs(x));}distC[a]=c;return c;}
 function initAudio(){
- try{AC=new (window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=0.7;master.connect(AC.destination);
+ try{AC=new (window.AudioContext||window.webkitAudioContext)();
+ master=AC.createGain();master.gain.value=0.8;
+ const comp=AC.createDynamicsCompressor();comp.threshold.value=-14;comp.knee.value=10;comp.ratio.value=14;comp.attack.value=0.003;comp.release.value=0.2;
+ master.connect(comp);comp.connect(AC.destination);
  const o=AC.createOscillator(),o2=AC.createOscillator(),g=AC.createGain();
  o.type='sawtooth';o.frequency.value=42;o2.type='sine';o2.frequency.value=44.5;g.gain.value=0.045;
  o.connect(g);o2.connect(g);g.connect(master);o.start();o2.start();}catch(e){AC=null;}}
@@ -222,9 +228,40 @@ function noise(d,v,fc){if(!AC)return;const b=AC.createBuffer(1,Math.floor(AC.sam
  const s=AC.createBufferSource();s.buffer=b;const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=fc;
  const g=AC.createGain();g.gain.setValueAtTime(v,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+d);
  s.connect(f);f.connect(g);g.connect(master);s.start();}
+function voice(f0,f1,dur,vol,fm,da,vib){
+ if(!AC)return;const t=AC.currentTime;
+ const o=AC.createOscillator();o.type='sawtooth';
+ o.frequency.setValueAtTime(f0,t);
+ o.frequency.linearRampToValueAtTime(f1,t+dur*0.35);
+ o.frequency.linearRampToValueAtTime(f0*0.75,t+dur);
+ const l=AC.createOscillator(),lg=AC.createGain();l.frequency.value=vib||9;lg.gain.value=f0*0.07;l.connect(lg);lg.connect(o.frequency);
+ const ws=AC.createWaveShaper();ws.curve=distCurve(da||30);
+ const out=AC.createGain();
+ out.gain.setValueAtTime(0.0001,t);out.gain.exponentialRampToValueAtTime(vol,t+0.03);
+ out.gain.setValueAtTime(vol,t+dur*0.55);out.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+ o.connect(ws);
+ fm.forEach(f=>{const b=AC.createBiquadFilter();b.type='bandpass';b.frequency.value=f;b.Q.value=3.5;ws.connect(b);b.connect(out);});
+ out.connect(master);o.start(t);l.start(t);o.stop(t+dur+0.1);l.stop(t+dur+0.1);}
 function thump(){beep(60,0.18,0.7,'sine',40);setTimeout(()=>beep(55,0.18,0.5,'sine',35),180);}
-function scream(){noise(1.6,1,8000);beep(300,1.2,0.6,'sawtooth',1600);beep(420,1.2,0.5,'square',1000);beep(90,1.5,0.7,'sawtooth',30);}
-function growl(v){noise(0.9,0.3*v,450);beep(75,0.9,0.3*v,'sawtooth',38);}
+function boom(){beep(55,1.2,1,'sine',25);noise(0.5,0.9,150);}
+function whoosh(){noise(0.35,0.5,2500);beep(150,0.3,0.3,'sawtooth',700);}
+function roar(v){voice(75,125,1.7,v,[300,700,1500],80,7);voice(55,38,1.8,v,[200,500],30,5);noise(1.5,0.5*v,3000);}
+function screamHigh(v){voice(650,1350,1.5,v,[900,2500,3500],60,14);voice(430,950,1.5,v*0.8,[700,1800,3000],45,11);}
+function scream(){
+ boom();whoosh();
+ roar(1);
+ setTimeout(()=>screamHigh(0.9),120);
+ noise(1.8,0.9,9000);
+ setTimeout(()=>{noise(0.5,1,8000);boom();},500);
+ setTimeout(()=>{screamHigh(1);voice(80,140,1.2,0.9,[300,800],70,8);},850);
+ setTimeout(()=>{roar(0.9);noise(0.6,1,9000);},1450);}
+function growl(v){voice(85,130,0.9,0.55*v,[320,800],60,6);noise(0.8,0.2*v,500);}
+function footstep(kind){
+ if(!AC)return;
+ const v=kind=='sprint'?0.5:kind=='crouch'?0.12:0.28;
+ const f=kind=='sprint'?420:kind=='crouch'?200:300;
+ noise(0.09,v,f);
+ beep(kind=='sprint'?90:70,0.1,v*0.8,'sine',45);}
 
 let msgT=null;
 function showMsg(t,ms){const m=$('msg');m.textContent=t;m.style.opacity=1;clearTimeout(msgT);msgT=setTimeout(()=>m.style.opacity=0,ms||2000);}
@@ -236,7 +273,7 @@ function toggleHide(){
  else{const l=nearLocker();if(l){P.hide=true;P.hl=l;P.x=l.x;P.z=l.z;P.crouch=false;$('bCrouch').classList.remove('on');$('hideov').style.display='block';}}}
 function toggleLight(){P.light=!P.light;beep(900,0.05,0.2,'square');}
 function toggleCrouch(){if(P.hide||!P.onGround)return;P.crouch=!P.crouch;$('bCrouch').classList.toggle('on',P.crouch);}
-function doJump(){if(P.hide||!P.onGround||state!='play')return;P.vy=4.6;P.onGround=false;if(P.crouch)toggleCrouch();}
+function doJump(){if(P.hide||!P.onGround||state!='play')return;P.vy=4.6;P.onGround=false;beep(180,0.15,0.25,'sine',320);if(P.crouch)toggleCrouch();}
 function landed(){
  noise(0.15,0.5,220);
  const pc=cellOf(P.x,P.z);
@@ -255,6 +292,8 @@ function update(dt){
  else{P.stam=Math.min(1,P.stam+dt*0.15);if(P.exh&&P.stam>0.3)P.exh=false;}
  P.sprinting=sw;
  if(!P.hide&&ml>0){
+  P.stepT-=dt;
+  if(P.stepT<=0&&P.onGround){footstep(sw?'sprint':P.crouch?'crouch':'walk');P.stepT=sw?0.3:P.crouch?0.7:0.48;}
   const spd=sw?5.4:(P.crouch?1.7:3.1),fwd=-mz;
   const vx=-Math.sin(P.yaw)*fwd+Math.cos(P.yaw)*mx;
   const vz=-Math.cos(P.yaw)*fwd-Math.sin(P.yaw)*mx;
@@ -289,7 +328,7 @@ function update(dt){
    k.got=true;levelGroup.remove(k.g);keysGot++;beep(1200,0.4,0.4,'sine',1800);
    if(keysGot>=keysNeed){showMsg('All keys found! Reach the green light!',3000);
     exitObj.mat.color.setHex(0x22ff44);exitObj.light.color.setHex(0x22ff44);
-    const pc=cellOf(P.x,P.z);monsters.forEach(m=>{m.state='chase';m.lost=0;m.lastCell=pc;});noise(0.8,0.6,300);growl(1);}
+    const pc=cellOf(P.x,P.z);monsters.forEach(m=>{m.state='chase';m.lost=0;m.lastCell=pc;});noise(0.8,0.6,300);roar(0.6);}
    else showMsg('Key '+keysGot+'/'+keysNeed,1800);}}
  if(!P.hide&&Math.hypot(exitObj.x-P.x,exitObj.z-P.z)<1.6){
   if(keysGot>=keysNeed){
@@ -394,7 +433,6 @@ function die(m){
  jStart={x:m.g.position.x,z:m.g.position.z};
  m.g.userData.arms.forEach(a=>{a.s.rotation.x=-1.4;a.e.rotation.x=-0.3;});}
 
-let jn1=false,jn2=false;
 function deadUpdate(dt){
  jt+=dt;
  let dx=jStart.x-P.x,dz=jStart.z-P.z;const L=Math.hypot(dx,dz)||1;dx/=L;dz/=L;
@@ -414,14 +452,12 @@ function deadUpdate(dt){
  camera.rotation.set(P.pitch,P.yaw,(Math.random()-.5)*0.08*ee);
  camera.fov=75+ee*35;camera.updateProjectionMatrix();
  const r=$('red');
- if(jt>0.3&&jt<1.8){
+ if(jt>0.3&&jt<1.9){
   const ph=Math.floor(jt*16)%3;
   if(ph==1){jc.style.display='block';drawFace();r.style.opacity=0;}
-  else{jc.style.display='none';r.style.background=ph==0?'#f00':'#fff';r.style.opacity=0.45;}
-  if(!jn1&&jt>0.7){jn1=true;noise(0.8,1,6000);beep(200,0.6,0.5,'sawtooth',900);}
-  if(!jn2&&jt>1.2){jn2=true;noise(0.6,1,9000);}}
- if(jt>1.8){jc.style.display='none';r.style.opacity=0;r.style.background='radial-gradient(transparent 40%,#f00)';}
- if(jt>2.2){state='over';camera.fov=75;camera.updateProjectionMatrix();
+  else{jc.style.display='none';r.style.background=ph==0?'#f00':'#fff';r.style.opacity=0.45;}}
+ if(jt>1.9){jc.style.display='none';r.style.opacity=0;r.style.background='radial-gradient(transparent 40%,#f00)';}
+ if(jt>2.6){state='over';camera.fov=75;camera.updateProjectionMatrix();
   $('ot').textContent='YOU DIED';$('op').textContent='It got you on level '+level+'.';$('retry').textContent='TRY AGAIN';$('over').style.display='flex';}}
 
 const K={};let joy=null,look=null;
@@ -470,8 +506,9 @@ bind('bJump',()=>{P.jumpReq=true;});
 
 function startGame(){
  if(!AC)initAudio();
+ if(AC&&AC.state=='suspended')AC.resume();
  $('title').style.display='none';$('over').style.display='none';
- joy=null;look=null;joyIdle();jn1=false;jn2=false;
+ joy=null;look=null;joyIdle();
  camera.fov=75;camera.updateProjectionMatrix();jc.style.display='none';
  build();state='play';}
 $('start').addEventListener('click',()=>{level=1;startGame();});
